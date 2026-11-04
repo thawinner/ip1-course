@@ -10,7 +10,9 @@ import { useEventsStore } from "./events";
 export const useBookingsStore = defineStore("bookings", () => {
   const bookings = ref<Booking[]>([]);
   const loading = ref(false);
-  const totalSeats = computed(() => bookings.value.reduce((n, b) => n + b.seats, 0));
+  const totalSeats = computed(() =>
+    bookings.value.reduce((n, b) => n + b.seats, 0),
+  );
 
   async function fetchAll() {
     loading.value = true;
@@ -29,17 +31,36 @@ export const useBookingsStore = defineStore("bookings", () => {
   //   4. Put the updated event in the events store (useEventsStore().replace) and
   //      add the booking at the start of `bookings`. Return the booking.
   // Question: what goes wrong if step 2 succeeds and step 3 fails? (We fix this properly in week 7.)
-  async function book(event: CampusEvent, input: BookingInput): Promise<Booking> {
-    void [event, input, seatsLeft, ApiError, eventsApi];
-    throw new Error("TODO D1: book() is not implemented");
+  // ANSWER: The booking is created, but the event's booked count is not updated. This can lead to overbooking, as the system will think there are more seats available than there actually are.
+  async function book(
+    event: CampusEvent,
+    input: BookingInput,
+  ): Promise<Booking> {
+    if (input.seats > seatsLeft(event))
+      throw new ApiError(409, "Not enough seats left.");
+    const booking = await bookingsApi.create({
+      eventId: event.id,
+      ...input,
+      createdAt: new Date().toISOString(),
+    });
+    useEventsStore().replace(
+      await eventsApi.setBooked(event.id, event.booked + input.seats),
+    );
+    bookings.value.unshift(booking);
+    return booking;
   }
 
   async function cancel(booking: Booking) {
     const events = useEventsStore();
     const event = await events.fetchOne(booking.eventId);
     await bookingsApi.remove(booking.id);
-    events.replace(await eventsApi.setBooked(event.id, Math.max(0, event.booked - booking.seats)));
-    bookings.value = bookings.value.filter(b => b.id !== booking.id);
+    events.replace(
+      await eventsApi.setBooked(
+        event.id,
+        Math.max(0, event.booked - booking.seats),
+      ),
+    );
+    bookings.value = bookings.value.filter((b) => b.id !== booking.id);
   }
 
   return { bookings, loading, totalSeats, fetchAll, book, cancel };
